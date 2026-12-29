@@ -99,8 +99,10 @@ export function Vault({ user, onLogout }: VaultProps) {
       setVaultPassword("");
       setUnlocked(true);
       setStatusMsg("Zero-knowledge vault initialized and unlocked in browser memory.");
-    } catch {
-      setErrorMsg("Could not initialize vault.");
+    } catch (err: unknown) {
+      const apiDetail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      const msg = apiDetail || (err instanceof Error ? err.message : "Could not initialize vault.");
+      setErrorMsg(`Could not initialize vault: ${msg}`);
     }
   }
 
@@ -114,8 +116,10 @@ export function Vault({ user, onLogout }: VaultProps) {
       setVaultPassword("");
       setUnlocked(true);
       setStatusMsg("Vault unlocked in browser memory.");
-    } catch {
-      setErrorMsg("Incorrect vault password or tampered ciphertext.");
+    } catch (err: unknown) {
+      const apiDetail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      const msg = apiDetail || (err instanceof Error ? err.message : "Incorrect vault password or tampered ciphertext.");
+      setErrorMsg(msg);
     }
   }
 
