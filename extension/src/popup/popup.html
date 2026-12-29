@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ApplyShield</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        width: 360px;
+        margin: 0;
+        padding: 14px;
+        color: #0f172a;
+        background: #f8fafc;
+      }
+      h1 { font-size: 16px; margin: 0 0 4px; }
+      p { font-size: 12px; color: #475569; margin: 0 0 12px; }
+      .card {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 10px;
+        display: grid;
+        gap: 8px;
+      }
+      input {
+        padding: 7px 9px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        font-size: 13px;
+      }
+      button {
+        padding: 8px 10px;
+        border: none;
+        border-radius: 6px;
+        background: #0f172a;
+        color: #fff;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button.primary { background: #16a34a; }
+      button.secondary { background: #2563eb; }
+      .field-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        border-bottom: 1px solid #f1f5f9;
+        padding: 5px 0;
+      }
+      .status { font-size: 12px; padding: 8px; border-radius: 6px; }
+      .ok { background: #dcfce7; color: #166534; }
+      .err { background: #fee2e2; color: #991b1b; }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>ApplyShield Assistant</h1>
+    <p>Zero-knowledge local autofill. You always review &amp; submit manually.</p>
+
+    <div id="status-box" class="status hidden"></div>
+
+    <div id="unlock-card" class="card">
+      <input id="email" type="email" placeholder="Account Email" />
+      <input id="account-password" type="password" placeholder="Account Password" />
+      <input id="vault-password" type="password" placeholder="Vault Password (stays local)" />
+      <button id="unlock-btn" class="primary">Sign In &amp; Unlock Vault</button>
+    </div>
+
+    <div id="action-card" class="card hidden">
+      <button id="detect-btn" class="secondary">Detect Form Fields</button>
+      <div id="preview-list"></div>
+      <button id="fill-btn" class="primary hidden">Fill Approved Fields</button>
+      <button id="lock-btn">Lock Vault</button>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
