@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.permissions import get_current_user, record_audit_event
+from app.core.rate_limit import rate_limit
 from app.core.security import (
     SESSION_COOKIE_NAME,
     generate_session_token,
@@ -35,7 +37,12 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-@router.post("/register", response_model=AuthMessageResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=AuthMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(10, 60))],
+)
 def register(payload: UserRegisterRequest, response: Response, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == payload.email).first()
     if existing:
@@ -70,7 +77,11 @@ def register(payload: UserRegisterRequest, response: Response, db: Session = Dep
     )
 
 
-@router.post("/login", response_model=AuthMessageResponse)
+@router.post(
+    "/login",
+    response_model=AuthMessageResponse,
+    dependencies=[Depends(rate_limit(10, 60))],
+)
 def login(payload: UserLoginRequest, response: Response, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == payload.email).first()
     if not user or not verify_password(payload.password, user.password_hash):
@@ -137,3 +148,57 @@ def logout(
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
     return UserResponse.model_validate(current_user)
+
+
+@router.get("/sessions")
+def list_active_sessions(
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List active, non-expired sessions for the current user (without exposing tokens)."""
+    current_digest = hash_session_token(session_token) if session_token else ""
+    now = datetime.now(timezone.utc)
+    sessions = (
+        db.query(UserSession)
+        .filter(UserSession.user_id == current_user.id, UserSession.revoked.is_(False))
+        .order_by(UserSession.created_at.desc())
+        .all()
+    )
+    active = []
+    for s in sessions:
+        exp = s.expires_at if s.expires_at.tzinfo else s.expires_at.replace(tzinfo=timezone.utc)
+        if exp > now:
+            active.append(
+                {
+                    "id": str(s.id),
+                    "created_at": s.created_at.isoformat(),
+                    "expires_at": exp.isoformat(),
+                    "is_current": s.token_hash == current_digest,
+                }
+            )
+    return active
+
+
+@router.delete("/sessions")
+def revoke_other_sessions(
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Revoke all sessions except the current one."""
+    current_digest = hash_session_token(session_token) if session_token else ""
+    sessions = (
+        db.query(UserSession)
+        .filter(
+            UserSession.user_id == current_user.id,
+            UserSession.revoked.is_(False),
+            UserSession.token_hash != current_digest,
+        )
+        .all()
+    )
+    for s in sessions:
+        s.revoked = True
+    db.commit()
+    record_audit_event(db, "SESSIONS_REVOKED", user_id=current_user.id, metadata={"count": len(sessions)})
+    return {"revoked_count": len(sessions)}

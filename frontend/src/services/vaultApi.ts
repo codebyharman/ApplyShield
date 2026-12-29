@@ -46,6 +46,17 @@ export async function initializeVault(payload: {
   return data;
 }
 
+export async function rotateVaultKey(payload: {
+  encrypted_dek: string;
+  salt: string;
+  kdf_params: KdfParams;
+  nonce: string;
+  crypto_version: number;
+}): Promise<VaultMetadata> {
+  const { data } = await api.post<VaultMetadata>("/api/vault/rotate-key", payload);
+  return data;
+}
+
 export async function getEncryptedProfile(): Promise<EncryptedProfilePayload | null> {
   try {
     const { data } = await api.get<EncryptedProfilePayload>("/api/vault/profile");

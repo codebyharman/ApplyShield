@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.rate_limit import reset_rate_limits
 from app.db.database import Base, get_db
 from app.main import app
 from app.models.audit_log import AuditLog
@@ -32,11 +33,13 @@ def override_get_db():
 
 @pytest.fixture(autouse=True)
 def setup_test_db():
+    reset_rate_limits()
     Base.metadata.create_all(bind=test_engine)
     app.dependency_overrides[get_db] = override_get_db
     yield
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=test_engine)
+    reset_rate_limits()
 
 
 def test_security_headers_and_no_store_on_sensitive_routes():
@@ -153,3 +156,68 @@ def test_audit_logs_and_db_never_expose_sensitive_data():
     assert profile is not None
     assert profile.ciphertext == base64.b64decode(opaque_cipher)
     db.close()
+
+
+def test_vault_key_rotation_and_account_export_deletion():
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": "rotate@example.com", "password": "StrongPassword!123"},
+    )
+    assert reg.status_code == 201
+
+    init_payload = {
+        "encrypted_dek": base64.b64encode(os.urandom(48)).decode("ascii"),
+        "salt": base64.b64encode(os.urandom(16)).decode("ascii"),
+        "kdf_params": {
+            "algorithm": "argon2id",
+            "time_cost": 3,
+            "memory_cost": 65536,
+            "parallelism": 1,
+            "hash_len": 32,
+        },
+        "nonce": base64.b64encode(os.urandom(12)).decode("ascii"),
+        "crypto_version": 1,
+    }
+    assert client.post("/api/vault/initialize", json=init_payload).status_code == 201
+
+    rotated_dek = base64.b64encode(os.urandom(48)).decode("ascii")
+    rot_res = client.post(
+        "/api/vault/rotate-key",
+        json={**init_payload, "encrypted_dek": rotated_dek, "crypto_version": 2},
+    )
+    assert rot_res.status_code == 200
+    assert rot_res.json()["encrypted_dek"] == rotated_dek
+    assert rot_res.json()["crypto_version"] == 2
+
+    export_res = client.get("/api/account/export")
+    assert export_res.status_code == 200
+    assert export_res.json()["vault"]["encrypted_dek"] == rotated_dek
+
+    del_res = client.delete("/api/account")
+    assert del_res.status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_session_management_and_rate_limiting():
+    client1 = TestClient(app)
+    client2 = TestClient(app)
+    creds = {"email": "sessions@example.com", "password": "StrongPassword!123"}
+    assert client1.post("/api/auth/register", json=creds).status_code == 201
+    assert client2.post("/api/auth/login", json=creds).status_code == 200
+
+    sess_res = client2.get("/api/auth/sessions")
+    assert sess_res.status_code == 200
+    assert len(sess_res.json()) == 2
+
+    rev_res = client2.delete("/api/auth/sessions")
+    assert rev_res.status_code == 200
+    assert rev_res.json()["revoked_count"] == 1
+    assert client1.get("/api/auth/me").status_code == 401
+    assert client2.get("/api/auth/me").status_code == 200
+
+    # Rate limit triggers after 10 rapid login attempts
+    for _ in range(9):
+        client2.post("/api/auth/login", json=creds)
+    blocked = client2.post("/api/auth/login", json=creds)
+    assert blocked.status_code == 429

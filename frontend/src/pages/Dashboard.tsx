@@ -3,7 +3,19 @@ import { Link } from "react-router-dom";
 import { ShieldCheck, Database, Server, Lock, LogOut, Briefcase, ClipboardList } from "lucide-react";
 import { lockVault } from "../crypto/vault";
 import { api } from "../services/api";
-import { fetchSecurityEvents, fetchSecurityStatus, logoutUser, type SecurityEvent, type SecurityStatus, type User } from "../services/auth";
+import {
+  deleteAccount,
+  exportAccountData,
+  fetchActiveSessions,
+  fetchSecurityEvents,
+  fetchSecurityStatus,
+  logoutUser,
+  revokeOtherSessions,
+  type ActiveSession,
+  type SecurityEvent,
+  type SecurityStatus,
+  type User,
+} from "../services/auth";
 
 interface HealthResponse {
   status: string;
@@ -19,12 +31,43 @@ export function Dashboard({ user, onLogout }: DashboardProps) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [secStatus, setSecStatus] = useState<SecurityStatus | null>(null);
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [secNotice, setSecNotice] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<HealthResponse>("/health").then((res) => setHealth(res.data)).catch(() => {});
     fetchSecurityEvents().then(setEvents).catch(() => {});
     fetchSecurityStatus().then(setSecStatus).catch(() => {});
+    fetchActiveSessions().then(setSessions).catch(() => {});
   }, []);
+
+  async function handleExportData() {
+    const data = await exportAccountData();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "applyshield-account-export.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setSecNotice("Encrypted account export downloaded.");
+  }
+
+  async function handleRevokeOtherSessions() {
+    const res = await revokeOtherSessions();
+    const updated = await fetchActiveSessions();
+    setSessions(updated);
+    setSecNotice(`Revoked ${res.revoked_count} other session(s).`);
+  }
+
+  async function handleDeleteAccount() {
+    if (!window.confirm("Permanently delete your ApplyShield account and all encrypted data?")) {
+      return;
+    }
+    lockVault();
+    await deleteAccount();
+    onLogout();
+  }
 
   async function handleLogout() {
     lockVault();
@@ -100,6 +143,19 @@ export function Dashboard({ user, onLogout }: DashboardProps) {
             <div><strong>Session Policy:</strong> {secStatus.session_cookie_policy}</div>
             <div><strong>Session Expiry:</strong> {secStatus.session_expiry_minutes} min</div>
           </div>
+          <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <span style={{ fontSize: 13, color: "#475569" }}>Active sessions: {sessions.length}</span>
+            <button type="button" onClick={handleRevokeOtherSessions} style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", fontSize: 12 }}>
+              Revoke Other Sessions
+            </button>
+            <button type="button" onClick={handleExportData} style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", fontSize: 12 }}>
+              Export Account Data
+            </button>
+            <button type="button" onClick={handleDeleteAccount} style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #fecaca", background: "#fef2f2", color: "#dc2626", cursor: "pointer", fontSize: 12 }}>
+              Delete Account
+            </button>
+          </div>
+          {secNotice && <p style={{ margin: "8px 0 0", fontSize: 12, color: "#166534" }}>{secNotice}</p>}
         </section>
       )}
 

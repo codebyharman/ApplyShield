@@ -58,3 +58,29 @@ export async function fetchSecurityStatus(): Promise<SecurityStatus> {
   const { data } = await api.get<SecurityStatus>("/api/security/status");
   return data;
 }
+
+export interface ActiveSession {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
+export async function fetchActiveSessions(): Promise<ActiveSession[]> {
+  const { data } = await api.get<ActiveSession[]>("/api/auth/sessions");
+  return data;
+}
+
+export async function revokeOtherSessions(): Promise<{ revoked_count: number }> {
+  const { data } = await api.delete<{ revoked_count: number }>("/api/auth/sessions");
+  return data;
+}
+
+export async function exportAccountData(): Promise<unknown> {
+  const { data } = await api.get("/api/account/export");
+  return data;
+}
+
+export async function deleteAccount(): Promise<void> {
+  await api.delete("/api/account");
+}

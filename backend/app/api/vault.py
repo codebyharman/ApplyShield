@@ -99,6 +99,41 @@ def initialize_vault(
     )
 
 
+@router.post("/rotate-key", response_model=VaultMetadataResponse)
+def rotate_vault_key(
+    payload: VaultInitializeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update wrapped DEK, salt, nonce, and KDF params after client-side key rotation."""
+    vault = _get_user_vault_or_404(db, current_user.id)
+    vault.encrypted_dek = _b64_decode(payload.encrypted_dek)
+    vault.salt = _b64_decode(payload.salt)
+    vault.kdf_params = payload.kdf_params.model_dump()
+    vault.nonce = _b64_decode(payload.nonce)
+    vault.crypto_version = payload.crypto_version
+    db.commit()
+    db.refresh(vault)
+
+    record_audit_event(
+        db,
+        "VAULT_KEY_ROTATED",
+        user_id=current_user.id,
+        metadata={"crypto_version": vault.crypto_version},
+    )
+
+    return VaultMetadataResponse(
+        id=vault.id,
+        user_id=vault.user_id,
+        encrypted_dek=_b64_encode(vault.encrypted_dek),
+        salt=_b64_encode(vault.salt),
+        kdf_params=vault.kdf_params,
+        nonce=_b64_encode(vault.nonce),
+        crypto_version=vault.crypto_version,
+        created_at=vault.created_at,
+    )
+
+
 @router.put("/profile", response_model=EncryptedProfileResponse)
 def save_encrypted_profile(
     payload: EncryptedProfilePutRequest,

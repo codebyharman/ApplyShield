@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.ai import router as ai_router
+from app.api.account import router as account_router
 from app.api.applications import router as applications_router
 from app.api.auth import router as auth_router
 from app.api.jobs import router as jobs_router
@@ -50,6 +51,7 @@ app.include_router(security_router)
 app.include_router(vault_router)
 app.include_router(jobs_router)
 app.include_router(applications_router)
+app.include_router(account_router)
 app.include_router(ai_router)
 
 
