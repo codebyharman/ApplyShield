@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ShieldCheck } from "lucide-react";
+import { Lock, ShieldCheck } from "lucide-react";
 import { registerUser, type User } from "../services/auth";
 
 interface RegisterProps {
@@ -35,51 +35,73 @@ export function Register({ onAuthSuccess }: RegisterProps) {
   }
 
   return (
-    <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 420, margin: "64px auto", padding: "0 20px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
-        <ShieldCheck size={28} color="#16a34a" />
-        <h1 style={{ margin: 0, fontSize: 22 }}>Create ApplyShield Account</h1>
+    <div className="min-h-screen bg-[#101827] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
+        <div className="text-center space-y-2">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#22C55E]/15 border border-[#22C55E]/30">
+            <ShieldCheck className="h-6 w-6 text-[#22C55E]" />
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#F8FAFC]">Create ApplyShield Account</h1>
+          <p className="text-sm text-[#94A3B8]">Start automating applications with zero-knowledge privacy</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="saas-card p-6 sm:p-7 space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="register-email" className="block text-xs font-medium text-[#94A3B8]">
+              Email address
+            </label>
+            <input
+              id="register-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="saas-input"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="register-password" className="block text-xs font-medium text-[#94A3B8]">
+              Account password (minimum 10 characters)
+            </label>
+            <input
+              id="register-password"
+              type="password"
+              required
+              minLength={10}
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Choose a strong password"
+              className="saas-input"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-400">
+              {error}
+            </div>
+          )}
+
+          <button type="submit" disabled={loading} className="saas-btn-success w-full">
+            {loading ? "Creating account..." : "Create Account"}
+          </button>
+
+          <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-[#94A3B8]">
+            <Lock className="h-3 w-3 text-[#22C55E]" />
+            <span>Your vault encryption key is set separately inside Secure Vault</span>
+          </div>
+        </form>
+
+        <p className="text-center text-sm text-[#94A3B8]">
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-[#3B82F6] hover:underline">
+            Sign in
+          </Link>
+        </p>
       </div>
-
-      <form onSubmit={handleSubmit} style={{ display: "grid", gap: 14, border: "1px solid #e2e8f0", borderRadius: 10, padding: 20 }}>
-        <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
-          <span>Email</span>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            style={{ padding: "8px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-          />
-        </label>
-
-        <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
-          <span>Account Password (min 10 chars)</span>
-          <input
-            type="password"
-            required
-            minLength={10}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ padding: "8px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-          />
-        </label>
-
-        {error && <p style={{ margin: 0, color: "#dc2626", fontSize: 13 }}>{error}</p>}
-
-        <button
-          type="submit"
-          disabled={loading}
-          style={{ padding: "10px 14px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}
-        >
-          {loading ? "Creating account..." : "Create Account"}
-        </button>
-      </form>
-
-      <p style={{ marginTop: 14, fontSize: 14, color: "#475569" }}>
-        Already have an account? <Link to="/login">Sign In</Link>
-      </p>
     </div>
   );
 }

@@ -1,29 +1,23 @@
-import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { ArrowLeft, Download, FileText, Lock, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { KeyRound, Lock, ShieldCheck, Unlock } from "lucide-react";
+import { AppShell } from "../components/layout/AppShell";
 import { decryptJSON, encryptJSON } from "../crypto/encryption";
-import { decryptFile, encryptFile } from "../crypto/fileEncryption";
 import {
   createEncryptedVaultPayload,
   isVaultUnlocked,
   lockVault,
   profileAad,
   requireUnlockedDEK,
-  resumeAad,
   unlockVaultWithPassword,
   type VaultMetadata,
 } from "../crypto/vault";
 import type { User } from "../services/auth";
 import {
-  deleteEncryptedResume,
-  type EncryptedResumeSummary,
   getEncryptedProfile,
-  getEncryptedResume,
   getVaultMetadata,
   initializeVault,
-  listEncryptedResumes,
+  rotateVaultKey,
   saveEncryptedProfile,
-  uploadEncryptedResume,
 } from "../services/vaultApi";
 
 interface ProfileData {
@@ -50,51 +44,45 @@ const EMPTY_PROFILE: ProfileData = {
 
 interface VaultProps {
   user: User;
+  onLogout: () => void;
 }
 
-export function Vault({ user }: VaultProps) {
+export function Vault({ user, onLogout }: VaultProps) {
   const [metadata, setMetadata] = useState<VaultMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [unlocked, setUnlocked] = useState(isVaultUnlocked());
   const [vaultPassword, setVaultPassword] = useState("");
+  const [newVaultPassword, setNewVaultPassword] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const [profile, setProfile] = useState<ProfileData>(EMPTY_PROFILE);
-  const [resumes, setResumes] = useState<EncryptedResumeSummary[]>([]);
 
   useEffect(() => {
     getVaultMetadata()
-      .then((meta) => setMetadata(meta))
+      .then(setMetadata)
       .catch(() => setErrorMsg("Failed to load vault metadata."))
       .finally(() => setLoading(false));
   }, []);
 
-  async function loadDecryptedVaultContents() {
-    const dek = requireUnlockedDEK();
-    const encryptedProfile = await getEncryptedProfile();
-    if (encryptedProfile) {
-      const decrypted = await decryptJSON<ProfileData>(
-        encryptedProfile.ciphertext,
-        encryptedProfile.nonce,
-        dek,
-        profileAad(user.id)
-      );
-      setProfile(decrypted);
-    } else {
-      setProfile(EMPTY_PROFILE);
-    }
-    const list = await listEncryptedResumes();
-    setResumes(list);
-  }
-
   useEffect(() => {
-    if (unlocked) {
-      loadDecryptedVaultContents().catch(() => {
-        setErrorMsg("Unable to decrypt vault contents.");
-      });
-    }
-  }, [unlocked]);
+    if (!unlocked) return;
+    const dek = requireUnlockedDEK();
+    getEncryptedProfile()
+      .then(async (enc) => {
+        if (!enc) {
+          setProfile(EMPTY_PROFILE);
+          return;
+        }
+        const decrypted = await decryptJSON<ProfileData>(
+          enc.ciphertext,
+          enc.nonce,
+          dek,
+          profileAad(user.id)
+        );
+        setProfile(decrypted);
+      })
+      .catch(() => setErrorMsg("Unable to decrypt vault profile."));
+  }, [unlocked, user.id]);
 
   async function handleInitialize(e: FormEvent) {
     e.preventDefault();
@@ -110,7 +98,7 @@ export function Vault({ user }: VaultProps) {
       setMetadata(created);
       setVaultPassword("");
       setUnlocked(true);
-      setStatusMsg("Zero-knowledge vault initialized and unlocked in memory.");
+      setStatusMsg("Zero-knowledge vault initialized and unlocked in browser memory.");
     } catch {
       setErrorMsg("Could not initialize vault.");
     }
@@ -135,7 +123,6 @@ export function Vault({ user }: VaultProps) {
     lockVault();
     setUnlocked(false);
     setProfile(EMPTY_PROFILE);
-    setResumes([]);
     setStatusMsg("Vault locked. Decrypted keys cleared from memory.");
   }
 
@@ -153,168 +140,196 @@ export function Vault({ user }: VaultProps) {
     }
   }
 
-  async function handleResumeUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleRotateKey(e: FormEvent) {
+    e.preventDefault();
+    if (newVaultPassword.length < 10) {
+      setErrorMsg("New vault password must be at least 10 characters.");
+      return;
+    }
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const dek = requireUnlockedDEK();
-      const { ciphertextB64, nonceB64, mimeType } = await encryptFile(file, dek, resumeAad(user.id));
-      await uploadEncryptedResume(ciphertextB64, nonceB64, mimeType);
-      const list = await listEncryptedResumes();
-      setResumes(list);
-      setStatusMsg("Resume encrypted in browser and uploaded as ciphertext.");
+      const payload = await createEncryptedVaultPayload(user.id, newVaultPassword);
+      const updated = await rotateVaultKey(payload);
+      const newDek = requireUnlockedDEK();
+      const { ciphertextB64, nonceB64 } = await encryptJSON(profile, newDek, profileAad(user.id));
+      await saveEncryptedProfile(ciphertextB64, nonceB64);
+      setMetadata(updated);
+      setNewVaultPassword("");
+      setStatusMsg("Vault key rotated and encrypted profile re-encrypted with new DEK.");
     } catch {
-      setErrorMsg("Failed to encrypt or upload resume.");
-    } finally {
-      e.target.value = "";
+      setErrorMsg("Failed to rotate vault key.");
     }
-  }
-
-  async function handleResumeDownload(resumeId: string) {
-    setErrorMsg(null);
-    try {
-      const dek = requireUnlockedDEK();
-      const detail = await getEncryptedResume(resumeId);
-      const blob = await decryptFile(
-        detail.ciphertext,
-        detail.nonce,
-        dek,
-        resumeAad(user.id),
-        detail.file_metadata.mime_type || "application/pdf"
-      );
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `resume-${resumeId.slice(0, 8)}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      setErrorMsg("Failed to decrypt resume.");
-    }
-  }
-
-  async function handleResumeDelete(resumeId: string) {
-    await deleteEncryptedResume(resumeId);
-    setResumes((prev) => prev.filter((r) => r.id !== resumeId));
-  }
-
-  if (loading) {
-    return <div style={{ fontFamily: "system-ui, sans-serif", padding: 48, textAlign: "center" }}>Loading vault...</div>;
   }
 
   return (
-    <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 760, margin: "40px auto", padding: "0 20px" }}>
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <ShieldCheck size={28} color="#16a34a" />
-          <h1 style={{ margin: 0, fontSize: 22 }}>Client-Side Encrypted Vault</h1>
-        </div>
-        <div style={{ display: "flex", gap: 10 }}>
-          {unlocked && (
-            <button
-              onClick={handleLock}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+    <AppShell title="Secure Vault" user={user} onLogout={onLogout}>
+      <div className="space-y-6">
+        <section className="saas-card p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div
+              className={`rounded-xl p-2.5 border ${
+                unlocked
+                  ? "bg-[#22C55E]/15 border-[#22C55E]/30 text-[#22C55E]"
+                  : "bg-slate-800 border-slate-700 text-[#94A3B8]"
+              }`}
             >
-              <Lock size={16} /> Lock Vault
+              {unlocked ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+            </div>
+            <div>
+              <div className="text-sm font-semibold text-[#F8FAFC]">
+                Encryption Status: {unlocked ? "Unlocked in Memory" : metadata ? "Locked" : "Not Initialized"}
+              </div>
+              <p className="text-xs text-[#94A3B8]">
+                Client-side AES-256-GCM + Argon2id KDF • Zero plaintext stored on server
+              </p>
+            </div>
+          </div>
+
+          {unlocked && (
+            <button type="button" onClick={handleLock} className="saas-btn-secondary">
+              <Lock className="h-4 w-4" />
+              <span>Lock Vault</span>
             </button>
           )}
-          <Link
-            to="/dashboard"
-            style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 6, border: "1px solid #cbd5e1", textDecoration: "none", color: "#0f172a" }}
-          >
-            <ArrowLeft size={16} /> Dashboard
-          </Link>
-        </div>
-      </header>
+        </section>
 
-      {statusMsg && <p style={{ padding: 10, borderRadius: 6, background: "#dcfce7", color: "#166534", fontSize: 14 }}>{statusMsg}</p>}
-      {errorMsg && <p style={{ padding: 10, borderRadius: 6, background: "#fee2e2", color: "#991b1b", fontSize: 14 }}>{errorMsg}</p>}
+        {statusMsg && (
+          <div className="rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/30 px-4 py-3 text-sm text-[#22C55E]">
+            {statusMsg}
+          </div>
+        )}
+        {errorMsg && (
+          <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-400">
+            {errorMsg}
+          </div>
+        )}
 
-      {!metadata ? (
-        <form onSubmit={handleInitialize} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 20, display: "grid", gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Initialize Your Zero-Knowledge Vault</h2>
-          <p style={{ margin: 0, fontSize: 14, color: "#475569" }}>
-            Choose a separate <strong>Vault Password</strong> (never sent to the backend). It derives your Key Encryption Key (KEK) via Argon2id.
-          </p>
-          <input
-            type="password"
-            required
-            minLength={10}
-            placeholder="Vault Password (min 10 characters)"
-            value={vaultPassword}
-            onChange={(e) => setVaultPassword(e.target.value)}
-            style={{ padding: "8px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-          />
-          <button type="submit" style={{ padding: "10px 14px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
-            Create Encrypted Vault
-          </button>
-        </form>
-      ) : !unlocked ? (
-        <form onSubmit={handleUnlock} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 20, display: "grid", gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }}>
-            <Unlock size={18} /> Unlock Vault
-          </h2>
-          <input
-            type="password"
-            required
-            placeholder="Enter Vault Password"
-            value={vaultPassword}
-            onChange={(e) => setVaultPassword(e.target.value)}
-            style={{ padding: "8px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-          />
-          <button type="submit" style={{ padding: "10px 14px", borderRadius: 6, border: "none", background: "#0f172a", color: "#fff", cursor: "pointer" }}>
-            Unlock in Browser
-          </button>
-        </form>
-      ) : (
-        <div style={{ display: "grid", gap: 24 }}>
-          <form onSubmit={handleSaveProfile} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 20, display: "grid", gap: 12 }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>Encrypted Profile</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <input placeholder="First Name" value={profile.first_name} onChange={(e) => setProfile({ ...profile, first_name: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="Last Name" value={profile.last_name} onChange={(e) => setProfile({ ...profile, last_name: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="Phone" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="Location" value={profile.location} onChange={(e) => setProfile({ ...profile, location: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="Education" value={profile.education} onChange={(e) => setProfile({ ...profile, education: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="Skills (comma-separated)" value={profile.skills} onChange={(e) => setProfile({ ...profile, skills: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="LinkedIn URL" value={profile.linkedin} onChange={(e) => setProfile({ ...profile, linkedin: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
-              <input placeholder="GitHub URL" value={profile.github} onChange={(e) => setProfile({ ...profile, github: e.target.value })} style={{ padding: 8, borderRadius: 6, border: "1px solid #cbd5e1" }} />
+        {loading ? (
+          <div className="saas-card p-8 text-center text-sm text-[#94A3B8]">Loading vault metadata...</div>
+        ) : !metadata ? (
+          <form onSubmit={handleInitialize} className="saas-card p-6 space-y-4 max-w-xl">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-[#22C55E]" />
+              <h2 className="text-base font-semibold text-[#F8FAFC]">Initialize Your Zero-Knowledge Vault</h2>
             </div>
-            <button type="submit" style={{ padding: "10px 14px", borderRadius: 6, border: "none", background: "#16a34a", color: "#fff", cursor: "pointer" }}>
-              Encrypt & Save Profile
+            <p className="text-xs text-[#94A3B8]">
+              Choose a separate <strong>Vault Password</strong> (never sent to the backend). It derives your Key Encryption Key (KEK) locally via Argon2id.
+            </p>
+            <input
+              type="password"
+              required
+              minLength={10}
+              placeholder="Vault Password (min 10 characters)"
+              value={vaultPassword}
+              onChange={(e) => setVaultPassword(e.target.value)}
+              className="saas-input"
+            />
+            <button type="submit" className="saas-btn-success">
+              Create Encrypted Vault
             </button>
           </form>
+        ) : !unlocked ? (
+          <form onSubmit={handleUnlock} className="saas-card p-6 space-y-4 max-w-xl">
+            <div className="flex items-center gap-2">
+              <Unlock className="h-5 w-5 text-[#3B82F6]" />
+              <h2 className="text-base font-semibold text-[#F8FAFC]">Unlock Vault in Browser</h2>
+            </div>
+            <input
+              type="password"
+              required
+              placeholder="Enter Vault Password"
+              value={vaultPassword}
+              onChange={(e) => setVaultPassword(e.target.value)}
+              className="saas-input"
+            />
+            <button type="submit" className="saas-btn-primary">
+              Unlock Vault
+            </button>
+          </form>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <form onSubmit={handleSaveProfile} className="saas-card p-6 space-y-4 lg:col-span-2">
+              <h2 className="text-base font-semibold text-[#F8FAFC]">Encrypted Profile Information</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <input
+                  placeholder="First Name"
+                  value={profile.first_name}
+                  onChange={(e) => setProfile({ ...profile, first_name: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="Last Name"
+                  value={profile.last_name}
+                  onChange={(e) => setProfile({ ...profile, last_name: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="Phone Number"
+                  value={profile.phone}
+                  onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="Current Location"
+                  value={profile.location}
+                  onChange={(e) => setProfile({ ...profile, location: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="Education"
+                  value={profile.education}
+                  onChange={(e) => setProfile({ ...profile, education: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="Skills (comma-separated)"
+                  value={profile.skills}
+                  onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="LinkedIn URL"
+                  value={profile.linkedin}
+                  onChange={(e) => setProfile({ ...profile, linkedin: e.target.value })}
+                  className="saas-input"
+                />
+                <input
+                  placeholder="GitHub URL"
+                  value={profile.github}
+                  onChange={(e) => setProfile({ ...profile, github: e.target.value })}
+                  className="saas-input"
+                />
+              </div>
+              <button type="submit" className="saas-btn-success">
+                Encrypt &amp; Save Profile
+              </button>
+            </form>
 
-          <section style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 20, display: "grid", gap: 12 }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>Encrypted Resumes</h2>
-            <input type="file" accept=".pdf,.doc,.docx" onChange={handleResumeUpload} />
-            {resumes.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 14, color: "#64748b" }}>No encrypted resumes uploaded yet.</p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 8 }}>
-                {resumes.map((r) => (
-                  <li key={r.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: 10, border: "1px solid #e2e8f0", borderRadius: 8 }}>
-                    <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
-                      <FileText size={16} />
-                      Encrypted Resume ({r.id.slice(0, 8)}) — {new Date(r.created_at).toLocaleDateString()}
-                    </span>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button type="button" onClick={() => handleResumeDownload(r.id)} style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}>
-                        <Download size={14} /> Decrypt
-                      </button>
-                      <button type="button" onClick={() => handleResumeDelete(r.id)} style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 10px", borderRadius: 6, border: "1px solid #fecaca", background: "#fef2f2", color: "#dc2626", cursor: "pointer" }}>
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-    </div>
+            <form onSubmit={handleRotateKey} className="saas-card p-6 space-y-4 h-fit">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#3B82F6]" />
+                <h2 className="text-sm font-semibold text-[#F8FAFC]">Rotate Vault Key</h2>
+              </div>
+              <p className="text-xs text-[#94A3B8]">
+                Generate a fresh DEK and re-wrap it with a new Vault Password.
+              </p>
+              <input
+                type="password"
+                required
+                minLength={10}
+                placeholder="New Vault Password (min 10 chars)"
+                value={newVaultPassword}
+                onChange={(e) => setNewVaultPassword(e.target.value)}
+                className="saas-input"
+              />
+              <button type="submit" className="saas-btn-secondary w-full">
+                Rotate Encryption Key
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+    </AppShell>
   );
 }
